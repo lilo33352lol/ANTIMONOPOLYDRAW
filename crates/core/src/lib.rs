@@ -1,11 +1,21 @@
 pub mod camera;
+pub mod color;
+pub mod curve;
 pub mod document;
+pub mod effects;
 pub mod history;
 pub mod scene;
+pub mod shaping;
+pub mod text;
 pub mod units;
 
 pub use camera::Camera;
+pub use color::{Cmyk, ColorSwatch, DEFAULT_PALETTE};
+pub use curve::{CurveNode, CurveNodeType, SubPath};
 pub use document::{Document, GridConfig, Page, PageOrientation};
+pub use effects::{auto_nest_rects, LiveEffect};
 pub use history::UndoStack;
 pub use scene::{FillStyle, Layer, NodeId, NodeKind, Rgba, SceneNode, StrokeStyle};
+pub use shaping::BooleanOp;
+pub use text::{TextKind, TextMeta};
 pub use units::Unit;
