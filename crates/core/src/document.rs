@@ -1,6 +1,7 @@
 use kurbo::Rect;
 use serde::{Deserialize, Serialize};
 
+use crate::scene::{Layer, NodeId, SceneNode};
 use crate::units::Unit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -17,6 +18,7 @@ pub struct Page {
     pub height_mm: f64,
     pub bleed_mm: f64,
     pub orientation: PageOrientation,
+    pub layers: Vec<Layer>,
 }
 
 impl Page {
@@ -27,6 +29,7 @@ impl Page {
             height_mm: 297.0,
             bleed_mm: 3.0,
             orientation: PageOrientation::Portrait,
+            layers: vec![Layer::default()],
         }
     }
 
@@ -37,6 +40,7 @@ impl Page {
             height_mm: 210.0,
             bleed_mm: 3.0,
             orientation: PageOrientation::Landscape,
+            layers: vec![Layer::default()],
         }
     }
 
@@ -47,6 +51,7 @@ impl Page {
             height_mm: 210.0,
             bleed_mm: 0.0,
             orientation: PageOrientation::Portrait,
+            layers: vec![Layer::default()],
         }
     }
 
@@ -66,6 +71,13 @@ impl Page {
     /// Bleed bounding rectangle around the page (mm).
     pub fn bleed_rect_mm(&self) -> Rect {
         self.rect_mm().inflate(self.bleed_mm, self.bleed_mm)
+    }
+
+    pub fn active_layer_mut(&mut self) -> &mut Layer {
+        if self.layers.is_empty() {
+            self.layers.push(Layer::default());
+        }
+        &mut self.layers[0]
     }
 }
 
@@ -97,6 +109,7 @@ pub struct Document {
     pub nudge_mm: f64,
     /// Ctrl+D duplicate offset in mm (CorelDRAW style).
     pub duplicate_offset_mm: (f64, f64),
+    next_node_id: NodeId,
 }
 
 impl Default for Document {
@@ -109,11 +122,22 @@ impl Default for Document {
             grid: GridConfig::default(),
             nudge_mm: 1.0,
             duplicate_offset_mm: (5.0, 5.0),
+            next_node_id: 1,
         }
     }
 }
 
 impl Document {
+    pub fn alloc_id(&mut self) -> NodeId {
+        let id = self.next_node_id;
+        self.next_node_id += 1;
+        id
+    }
+
+    pub fn add_node(&mut self, node: SceneNode) {
+        self.current_page_mut().active_layer_mut().nodes.push(node);
+    }
+
     pub fn current_page(&self) -> &Page {
         &self.pages[self.active_page.min(self.pages.len() - 1)]
     }
@@ -132,6 +156,7 @@ impl Document {
             height_mm: template.height_mm,
             bleed_mm: template.bleed_mm,
             orientation: template.orientation,
+            layers: vec![Layer::default()],
         });
         self.active_page = self.pages.len() - 1;
     }

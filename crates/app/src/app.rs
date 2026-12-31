@@ -62,10 +62,12 @@ impl ActiveTool {
 
 pub struct VectorForgeApp {
     doc: Document,
+    history: UndoStack<Document>,
     camera: Camera,
     plugins: PluginRegistry,
     active_tool: ActiveTool,
     cursor_world_mm: Option<KPoint>,
+    drag_start_mm: Option<KPoint>,
     needs_initial_fit: bool,
     status_toast: Option<String>,
 }
@@ -77,12 +79,14 @@ impl VectorForgeApp {
         register_builtin_plugins(&mut plugins);
         Self {
             doc: Document::default(),
+            history: UndoStack::new(50),
             camera: Camera::default(),
             plugins,
             active_tool: ActiveTool::Pick,
             cursor_world_mm: None,
+            drag_start_mm: None,
             needs_initial_fit: true,
-            status_toast: Some("Этап 1: бесконечный холст, зум к курсору, линейки и плагины готовы".into()),
+            status_toast: Some("Этап 2: рисование фигур, слои и Undo/Redo (Ctrl+Z) готовы".into()),
         }
     }
 
@@ -524,6 +528,32 @@ impl VectorForgeApp {
                     }
                 }
 
+                // Drag-to-create Rectangle / Ellipse
+                let is_draw_tool = matches!(self.active_tool, ActiveTool::Rectangle | ActiveTool::Ellipse);
+                if is_draw_tool && response.drag_started_by(egui::PointerButton::Primary) {
+                    self.drag_start_mm = self.cursor_world_mm;
+                }
+                if is_draw_tool && response.drag_stopped_by(egui::PointerButton::Primary) {
+                    if let (Some(start), Some(end)) = (self.drag_start_mm.take(), self.cursor_world_mm) {
+                        let x0 = start.x.min(end.x);
+                        let y0 = start.y.min(end.y);
+                        let w = (end.x - start.x).abs();
+                        let h = (end.y - start.y).abs();
+                        if w > 0.5 && h > 0.5 {
+                            self.history.push(self.doc.clone());
+                            let id = self.doc.alloc_id();
+                            let node = match self.active_tool {
+                                ActiveTool::Rectangle => SceneNode::rect(id, x0, y0, w, h),
+                                ActiveTool::Ellipse => SceneNode::ellipse(id, x0 + w * 0.5, y0 + h * 0.5, w * 0.5, h * 0.5),
+                                _ => unreachable!(),
+                            };
+                            let label = node.name.clone();
+                            self.doc.add_node(node);
+                            self.status_toast = Some(format!("Создан объект: {label}"));
+                        }
+                    }
+                }
+
                 let painter = ui.painter().with_clip_rect(canvas_rect);
                 painter.rect_filled(canvas_rect, 0.0, StudioTheme::BG_CANVAS);
 
@@ -535,6 +565,29 @@ impl VectorForgeApp {
                 // Page shadow, page surface, border, and optional bleed frame
                 self.draw_page(&painter, canvas_rect, vp_k);
 
+                // Scene nodes (Stage 2)
+                self.draw_scene(&painter, canvas_rect, vp_k);
+
+                // Live preview while dragging a new shape
+                if let (Some(start), Some(end)) = (self.drag_start_mm, self.cursor_world_mm) {
+                    let s0 = self.camera.world_to_screen(start, vp_k);
+                    let s1 = self.camera.world_to_screen(end, vp_k);
+                    let preview = Rect::from_two_pos(
+                        Pos2::new(s0.x as f32 + canvas_rect.left(), s0.y as f32 + canvas_rect.top()),
+                        Pos2::new(s1.x as f32 + canvas_rect.left(), s1.y as f32 + canvas_rect.top()),
+                    );
+                    let stroke = Stroke::new(1.5, StudioTheme::ACCENT);
+                    match self.active_tool {
+                        ActiveTool::Rectangle => {
+                            painter.rect_stroke(preview, 0.0, stroke, StrokeKind::Inside);
+                        }
+                        ActiveTool::Ellipse => {
+                            painter.add(egui::Shape::ellipse_stroke(preview.center(), preview.size() * 0.5, stroke));
+                        }
+                        _ => {}
+                    }
+                }
+
                 // Rulers
                 if show_rulers {
                     self.draw_rulers(ui.painter(), full_rect, canvas_rect, vp_k);
@@ -542,6 +595,71 @@ impl VectorForgeApp {
             });
 
         out_canvas_size
+    }
+
+    fn draw_scene(&self, painter: &Painter, canvas_rect: Rect, vp_k: KVec2) {
+        let to_screen = |wx: f64, wy: f64| -> Pos2 {
+            let p = self.camera.world_to_screen(KPoint::new(wx, wy), vp_k);
+            Pos2::new(p.x as f32 + canvas_rect.left(), p.y as f32 + canvas_rect.top())
+        };
+        let to_c32 = |c: Rgba| Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a);
+
+        for layer in &self.doc.current_page().layers {
+            if !layer.visible {
+                continue;
+            }
+            for node in &layer.nodes {
+                if !node.visible {
+                    continue;
+                }
+                let fill = match node.fill {
+                    FillStyle::Solid(c) => to_c32(c),
+                    FillStyle::None => Color32::TRANSPARENT,
+                };
+                let stroke = match node.stroke {
+                    Some(s) => {
+                        let w_px = if s.hairline {
+                            1.0
+                        } else {
+                            (s.width_mm * self.camera.px_per_mm).max(0.5) as f32
+                        };
+                        Stroke::new(w_px, to_c32(s.color))
+                    }
+                    None => Stroke::NONE,
+                };
+
+                match &node.kind {
+                    NodeKind::Rect { x, y, w, h, radius_mm } => {
+                        let r = Rect::from_min_max(to_screen(*x, *y), to_screen(x + w, y + h));
+                        let cr = (*radius_mm * self.camera.px_per_mm).max(0.0) as f32;
+                        painter.rect(r, cr, fill, stroke, StrokeKind::Middle);
+                    }
+                    NodeKind::Ellipse { cx, cy, rx, ry } => {
+                        let c = to_screen(*cx, *cy);
+                        let radii = Vec2::new(
+                            (*rx * self.camera.px_per_mm) as f32,
+                            (*ry * self.camera.px_per_mm) as f32,
+                        );
+                        painter.add(egui::Shape::ellipse_filled(c, radii, fill));
+                        if stroke.width > 0.0 {
+                            painter.add(egui::Shape::ellipse_stroke(c, radii, stroke));
+                        }
+                    }
+                    NodeKind::Line { x0, y0, x1, y1 } => {
+                        painter.line_segment([to_screen(*x0, *y0), to_screen(*x1, *y1)], stroke);
+                    }
+                    NodeKind::Polyline { points, closed } => {
+                        if points.len() >= 2 {
+                            let mut pts: Vec<Pos2> = points.iter().map(|&(x, y)| to_screen(x, y)).collect();
+                            if *closed {
+                                pts.push(pts[0]);
+                            }
+                            painter.add(egui::Shape::line(pts, stroke));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn draw_grid(&self, painter: &Painter, canvas_rect: Rect, vp_k: KVec2) {
