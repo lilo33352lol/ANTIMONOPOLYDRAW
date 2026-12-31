@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/render",
+    "crates/io",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["lilo33352lol"]
+
+[workspace.dependencies]
+kurbo = "0.11"
+eframe = { version = "0.31", default-features = true }
+egui = "0.31"
+serde = { version = "1.0", features = ["derive"] }

@@ -1,0 +1,13 @@
+[package]
+name = "vectorforge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vf-core = { path = "../core" }
+vf-render = { path = "../render" }
+vf-io = { path = "../io" }
+eframe.workspace = true
+egui.workspace = true
+kurbo.workspace = true
