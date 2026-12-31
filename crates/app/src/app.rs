@@ -3,7 +3,7 @@ use egui::{
     StrokeKind, Vec2,
 };
 use kurbo::{Point as KPoint, Rect as KRect, Vec2 as KVec2};
-use vf_core::{Camera, Document, Page, Unit};
+use vf_core::{Camera, Document, FillStyle, NodeKind, Page, Rgba, SceneNode, UndoStack, Unit};
 use vf_plugins::{register_builtin_plugins, PluginContext, PluginOutput, PluginRegistry};
 use vf_render::generate_ticks;
 
