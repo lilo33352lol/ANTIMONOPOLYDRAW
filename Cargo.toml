@@ -4,6 +4,7 @@ members = [
     "crates/core",
     "crates/render",
     "crates/io",
+    "crates/plugins",
     "crates/app",
 ]
 

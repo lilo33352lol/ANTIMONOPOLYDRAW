@@ -3105,6 +3105,7 @@ dependencies = [
  "kurbo",
  "vf-core",
  "vf-io",
+ "vf-plugins",
  "vf-render",
 ]
 
@@ -3124,6 +3125,13 @@ dependencies = [
 
 [[package]]
 name = "vf-io"
+version = "0.1.0"
+dependencies = [
+ "vf-core",
+]
+
+[[package]]
+name = "vf-plugins"
 version = "0.1.0"
 dependencies = [
  "vf-core",

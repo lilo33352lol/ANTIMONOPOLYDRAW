@@ -4,6 +4,7 @@ use egui::{
 };
 use kurbo::{Point as KPoint, Rect as KRect, Vec2 as KVec2};
 use vf_core::{Camera, Document, Page, Unit};
+use vf_plugins::{register_builtin_plugins, PluginContext, PluginOutput, PluginRegistry};
 use vf_render::generate_ticks;
 
 use crate::theme::StudioTheme;
@@ -62,6 +63,7 @@ impl ActiveTool {
 pub struct VectorForgeApp {
     doc: Document,
     camera: Camera,
+    plugins: PluginRegistry,
     active_tool: ActiveTool,
     cursor_world_mm: Option<KPoint>,
     needs_initial_fit: bool,
@@ -71,13 +73,16 @@ pub struct VectorForgeApp {
 impl VectorForgeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         StudioTheme::apply(&cc.egui_ctx);
+        let mut plugins = PluginRegistry::new();
+        register_builtin_plugins(&mut plugins);
         Self {
             doc: Document::default(),
             camera: Camera::default(),
+            plugins,
             active_tool: ActiveTool::Pick,
             cursor_world_mm: None,
             needs_initial_fit: true,
-            status_toast: Some("Этап 1: бесконечный холст, зум к курсору, линейки и страница готовы".into()),
+            status_toast: Some("Этап 1: бесконечный холст, зум к курсору, линейки и плагины готовы".into()),
         }
     }
 
@@ -341,6 +346,50 @@ impl VectorForgeApp {
                                 ui.label(egui::RichText::new(key).monospace().color(StudioTheme::ACCENT).small());
                                 ui.label(egui::RichText::new(format!("— {desc}")).color(StudioTheme::TEXT_MUTED).small());
                             });
+                        }
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Plugins card (Ctrl+C / Ctrl+V Rust plugins)
+                    card(ui, "Плагины (Rust)", |ui| {
+                        let mut run_id: Option<&'static str> = None;
+                        for entry in self.plugins.entries_mut() {
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut entry.enabled, "");
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(entry.plugin.name())
+                                            .color(StudioTheme::TEXT_PRIMARY)
+                                            .small(),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(entry.plugin.category().label())
+                                            .color(StudioTheme::TEXT_MUTED)
+                                            .small(),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let btn = ui
+                                        .add_enabled(entry.enabled, egui::Button::new("▶").small())
+                                        .on_hover_text(entry.plugin.description());
+                                    if btn.clicked() {
+                                        run_id = Some(entry.plugin.id());
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
+                        }
+                        if let Some(id) = run_id {
+                            let mut ctx = PluginContext {
+                                document: &mut self.doc,
+                                selected_count: 0,
+                            };
+                            match self.plugins.run_by_id(id, &mut ctx) {
+                                Ok(PluginOutput::Message(msg)) => self.status_toast = Some(msg),
+                                Ok(PluginOutput::None) => {}
+                                Err(err) => self.status_toast = Some(format!("Ошибка плагина: {err}")),
+                            }
                         }
                     });
                 });
