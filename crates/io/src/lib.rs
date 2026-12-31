@@ -67,6 +67,18 @@ pub fn export_svg(doc: &Document) -> String {
                         pts.join(" ")
                     ));
                 }
+                NodeKind::Text {
+                    x,
+                    y,
+                    content,
+                    font_size_pt,
+                    font_family,
+                } => {
+                    let font_mm = font_size_pt * 25.4 / 72.0;
+                    svg.push_str(&format!(
+                        "    <text x=\"{x:.3}\" y=\"{y:.3}\" font-family=\"{font_family}\" font-size=\"{font_mm:.3}\" fill=\"{fill}\">{content}</text>\n"
+                    ));
+                }
             }
         }
         svg.push_str("  </g>\n");

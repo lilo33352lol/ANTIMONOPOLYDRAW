@@ -66,6 +66,9 @@ pub struct VectorForgeApp {
     camera: Camera,
     plugins: PluginRegistry,
     active_tool: ActiveTool,
+    selected_node_id: Option<u64>,
+    imported_fonts: Vec<String>,
+    font_path_input: String,
     cursor_world_mm: Option<KPoint>,
     drag_start_mm: Option<KPoint>,
     needs_initial_fit: bool,
@@ -83,10 +86,65 @@ impl VectorForgeApp {
             camera: Camera::default(),
             plugins,
             active_tool: ActiveTool::Pick,
+            selected_node_id: None,
+            imported_fonts: vec!["Default".to_string()],
+            font_path_input: String::new(),
             cursor_world_mm: None,
             drag_start_mm: None,
             needs_initial_fit: true,
-            status_toast: Some("Этап 2: рисование фигур, слои и Undo/Redo (Ctrl+Z) готовы".into()),
+            status_toast: Some("Этап 2+: фигуры, живой текст, импорт шрифтов (.ttf/.otf) и плагины".into()),
+        }
+    }
+
+    fn import_font_bytes(&mut self, ctx: &egui::Context, name: String, bytes: Vec<u8>) {
+        let mut fonts = egui::FontDefinitions::default();
+        // Keep previously imported fonts? Register this font as a named family.
+        fonts
+            .font_data
+            .insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        fonts
+            .families
+            .insert(egui::FontFamily::Name(name.clone().into()), vec![name.clone()]);
+        ctx.set_fonts(fonts);
+        if !self.imported_fonts.contains(&name) {
+            self.imported_fonts.push(name.clone());
+        }
+        // Apply imported font immediately to currently selected text node, if any.
+        if let Some(sel_id) = self.selected_node_id {
+            for layer in &mut self.doc.current_page_mut().layers {
+                for node in &mut layer.nodes {
+                    if node.id == sel_id {
+                        if let NodeKind::Text { font_family, .. } = &mut node.kind {
+                            *font_family = name.clone();
+                        }
+                    }
+                }
+            }
+        }
+        self.status_toast = Some(format!("Шрифт импортирован: {name}"));
+    }
+
+    fn handle_dropped_fonts(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for file in dropped {
+            let path = file.path.clone();
+            if let Some(p) = path {
+                let ext = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if ext == "ttf" || ext == "otf" {
+                    if let Ok(bytes) = std::fs::read(&p) {
+                        let name = p
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("ImportedFont")
+                            .to_string();
+                        self.import_font_bytes(ctx, name, bytes);
+                    }
+                }
+            }
         }
     }
 
@@ -394,6 +452,113 @@ impl VectorForgeApp {
                                 Ok(PluginOutput::None) => {}
                                 Err(err) => self.status_toast = Some(format!("Ошибка плагина: {err}")),
                             }
+                        }
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Text & Fonts card (live text editing + .ttf/.otf font import)
+                    card(ui, "Текст и шрифты", |ui| {
+                        let mut load_font_path: Option<String> = None;
+
+                        ui.label(
+                            egui::RichText::new("Перетащите .ttf/.otf в окно или укажите путь:")
+                                .color(StudioTheme::TEXT_MUTED)
+                                .small(),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.font_path_input)
+                                    .desired_width(140.0)
+                                    .hint_text("C:\\fonts\\font.ttf"),
+                            );
+                            if ui.small_button("Загрузить").clicked() && !self.font_path_input.trim().is_empty() {
+                                load_font_path = Some(self.font_path_input.trim().to_string());
+                            }
+                        });
+
+                        if let Some(path_str) = load_font_path {
+                            let p = std::path::Path::new(&path_str);
+                            match std::fs::read(p) {
+                                Ok(bytes) => {
+                                    let name = p
+                                        .file_stem()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("ImportedFont")
+                                        .to_string();
+                                    self.import_font_bytes(ctx, name, bytes);
+                                    self.font_path_input.clear();
+                                }
+                                Err(err) => {
+                                    self.status_toast = Some(format!("Не удалось загрузить шрифт: {err}"));
+                                }
+                            }
+                        }
+
+                        ui.add_space(6.0);
+
+                        if ui.button("+ Добавить текст на страницу").clicked() {
+                            self.history.push(self.doc.clone());
+                            let id = self.doc.alloc_id();
+                            let page = self.doc.current_page();
+                            let node = SceneNode::text(id, page.width_mm * 0.2, page.height_mm * 0.25, "Привет!");
+                            self.doc.add_node(node);
+                            self.selected_node_id = Some(id);
+                            self.status_toast = Some("Текст добавлен — редактируйте справа".into());
+                        }
+
+                        if let Some(sel_id) = self.selected_node_id {
+                            let mut found_text = false;
+                            for layer in &mut self.doc.current_page_mut().layers {
+                                for node in &mut layer.nodes {
+                                    if node.id == sel_id {
+                                        if let NodeKind::Text {
+                                            content,
+                                            font_size_pt,
+                                            font_family,
+                                            ..
+                                        } = &mut node.kind
+                                        {
+                                            found_text = true;
+                                            ui.add_space(6.0);
+                                            ui.label(egui::RichText::new("Текст:").color(StudioTheme::TEXT_MUTED).small());
+                                            ui.text_edit_singleline(content);
+                                            ui.horizontal(|ui| {
+                                                ui.label("Размер:");
+                                                ui.add(
+                                                    egui::DragValue::new(font_size_pt)
+                                                        .speed(1.0)
+                                                        .range(6.0..=300.0)
+                                                        .suffix(" pt"),
+                                                );
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label("Шрифт:");
+                                                egui::ComboBox::from_id_salt("text_font_family")
+                                                    .selected_text(font_family.as_str())
+                                                    .show_ui(ui, |ui| {
+                                                        for fam in &self.imported_fonts {
+                                                            ui.selectable_value(font_family, fam.clone(), fam);
+                                                        }
+                                                    });
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                            if !found_text {
+                                ui.label(
+                                    egui::RichText::new("Выберите текстовый объект")
+                                        .color(StudioTheme::TEXT_MUTED)
+                                        .small(),
+                                );
+                            }
+                        } else {
+                            ui.label(
+                                egui::RichText::new("Нажмите «+ Добавить текст» или кликните инструментом T на холсте")
+                                    .color(StudioTheme::TEXT_MUTED)
+                                    .small(),
+                            );
                         }
                     });
                 });
@@ -803,6 +968,7 @@ impl VectorForgeApp {
 
 impl eframe::App for VectorForgeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_dropped_fonts(ctx);
         let last_size = ctx.screen_rect().size();
         self.handle_shortcuts(ctx, last_size);
         self.draw_top_bar(ctx, last_size);

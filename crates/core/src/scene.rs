@@ -73,6 +73,13 @@ pub enum NodeKind {
         points: Vec<(f64, f64)>,
         closed: bool,
     },
+    Text {
+        x: f64,
+        y: f64,
+        content: String,
+        font_size_pt: f64,
+        font_family: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +124,24 @@ impl SceneNode {
         }
     }
 
+    pub fn text(id: NodeId, x: f64, y: f64, content: impl Into<String>) -> Self {
+        Self {
+            id,
+            name: format!("Текст {id}"),
+            visible: true,
+            locked: false,
+            fill: FillStyle::Solid(Rgba::INK_DARK),
+            stroke: None,
+            kind: NodeKind::Text {
+                x,
+                y,
+                content: content.into(),
+                font_size_pt: 28.0,
+                font_family: "Default".to_string(),
+            },
+        }
+    }
+
     pub fn bounds_mm(&self) -> Rect {
         match &self.kind {
             NodeKind::Rect { x, y, w, h, .. } => Rect::new(*x, *y, x + w, y + h),
@@ -139,6 +164,18 @@ impl SceneNode {
                     max_y = max_y.max(py);
                 }
                 Rect::new(min_x, min_y, max_x, max_y)
+            }
+            NodeKind::Text {
+                x,
+                y,
+                content,
+                font_size_pt,
+                ..
+            } => {
+                let h_mm = (font_size_pt * 25.4 / 72.0).max(4.0);
+                let char_count = content.chars().count().max(1) as f64;
+                let w_mm = (char_count * h_mm * 0.58).max(10.0);
+                Rect::new(*x, *y, x + w_mm, y + h_mm * 1.2)
             }
         }
     }
@@ -164,6 +201,10 @@ impl SceneNode {
                     *px += dx_mm;
                     *py += dy_mm;
                 }
+            }
+            NodeKind::Text { x, y, .. } => {
+                *x += dx_mm;
+                *y += dy_mm;
             }
         }
     }
